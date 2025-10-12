@@ -89,7 +89,7 @@ sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address
 
 `sudo nano /etc/systemd/system/node_exporter.service`
 In this file add the following lines
-```bash
+```ini
 [Unit]
 Description = Node Exporter
 After = network.target
@@ -114,17 +114,101 @@ sudo systemctl enable node_exporter
 sudo systemctl status node_exporter
 ```
 
-Now he have this configuration:
+Now we have this configuration:
 ```
-Server
-------------------|
-Prometheus 9090   |----------|------------ /prometheus/
-------------------|NGINX 9091|
-node_exporter 9100|----------|------------ /node_exporter/
-------------------|
++-----------------------+
+|        SERVER         |
+|-----------------------|
+| Prometheus : 9090     | --> /prometheus/
+| NGINX : 9091           |
+| Node Exporter : 9100  | --> /node_exporter/
++-----------------------+
 ```
-In the way of making Prometheus accessible from the computer and getting the way through you have to run this command: `sudo nano /etc/systemd/system/prometheus.service`
-In this file add the following line: ` --web.external-url="http://serverchat.lan:9091/prometheus`
+To make Prometheus accessible from your computer through NGINX, run the following command: `sudo nano /etc/systemd/system/prometheus.service`
+In this file add the following line: ` --web.external-url="http://serverchat.lan:9091/prometheus"` in this bloc
+
+```bash
+ExecStart=/usr/local/bin/prometheus \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/var/lib/prometheus/ \
+  --web.console.templates=/etc/prometheus/consoles \
+  --web.console.libraries=/etc/prometheus/console_libraries \
+  --web.external-url="http://serverchat.lan:9091/prometheus"
+```
+
+#### Reflex to learn
+When editing NGINX configuration files, it’s important to test the configuration to detect errors early. Use: `sudo nginx -t`
+
+------------------------------------
+
+## Home Web page - HTML
+
+### index.html File
+The HTML file can be edited using: `sudo nano /usr/share/nginx/html/index.html`
+
+I encountered some issues with Prometheus due to a broken link.
+Adding the following line in index.html fixed the issue for me:**index.html** in `<a href="/prometheus/graph">Prometheus</a>`... Solve the issues.
+
+### NTP installation for clock sync
+Before updating anything, check the current system time with: `date`
+
+```bash
+sudo dnf install chrony
+sudo systemctl enable chronyd
+sudo systemctl start chronyd
+```
+After running these commands, check if the time was updated correctly using: `date`
+
+### Prometheus data limit
+Prometheus stores data in two ways. First, it writes metrics as they are collected. Second, it periodically compacts and compresses these metrics, allowing you to retain data over a longer period.
+
+I chose 2 hours for short-term memory. In most cases, this is enough for benchmarking or observing the deployment of a new application.
+For long-term storage, I chose 2 days, which is an acceptable average in case of a system crash.
+
+To apply these changes, edit `/etc/systemd/system/prometheus.service` and add:
+```ini
+--storage.tsdb.retention.time=2d \
+--storage.tsdb.max-block-duration=2h
+```
+
+### Graphana and reverse proxy
+A useful command for debugging Grafana is: `sudo systemctl restart grafana-server`
+
+Now let’s edit the Grafana configuration file:
+```bash
+sudo nano /etc/grafana/grafana.ini
+```
+Under the [server] section, update or add the following lines:
+```ini
+[server]
+root_url = http://localhost/grafana
+serve_from_sub_path = true
+```
+
+### HTTP Configuration Update
+We are going to make Nginx (httpd) listen on port 8080.
+
+Edit `/etc/httpd/conf/httpd.conf` to configure http for redirection
+```ini
+RemoteIPHeader X-Forwarded-For
+RemoteIPInternalProxy 127.0.0.1
+```
+
+Edit `nginx/conf.d` just under `location`.
+```ini
+location / {
+    proxy_pass http://127.0.0.1:8080; # sometimes it's 8080/httpd/
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}  
+```
+
+Test and reload **NGINX**:
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+```
 
 ------------------------------------
 
@@ -135,6 +219,23 @@ In this file add the following line: ` --web.external-url="http://serverchat.lan
 sudo firewall-cmd --state
 sudo firewall-cmd --list-all
 sudo firewall-cmd --reload
+```
+
+### Nginx 
+* The following command checks if the configuration updates are valid.
+```bash
+sudo nginx -t
+```
+* Once the configuration is validated, reload NGINX to apply the changes.
+```bash
+sudo systemctl reload nginx
+```
+* Use `sudo systemctl restart nginx` only if you’ve made major configuration changes that require a full restart.
+
+### Partion and disk usage
+This can be useful to check how metric data is stored on your system.
+```bash
+lsblk
 ```
 
 
